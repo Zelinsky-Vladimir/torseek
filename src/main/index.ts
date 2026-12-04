@@ -336,11 +336,19 @@ function createApi(sender: () => WebContents): Omit<Api, ApiEvent> {
       return { ...indexers.checkStatus, checkedAt: indexers.checkStatus.checkedAt ?? (indexers.lastCheckedAt() || undefined) }
     },
 
-    async download(release, path) {
+    async download(release, path, selected) {
       const target = await resolveRelease(release)
-      const res = await torrents.add(target, useDir(path), { indexerName: release.indexerName, details: release.details }, release.title)
+      const res = await torrents.add(target, useDir(path), { indexerName: release.indexerName, details: release.details }, release.title, selected)
       refreshTray()
       return res
+    },
+    async preview(source) {
+      const target: DownloadTarget = source.torrent
+        ? { kind: 'torrent', data: new Uint8Array(source.torrent) }
+        : source.magnet
+          ? { kind: 'magnet', uri: source.magnet }
+          : await resolveRelease(source.release!)
+      return torrents.preview(target)
     },
     async probeTracks(release) {
       const target = await resolveRelease(release)
@@ -352,8 +360,8 @@ function createApi(sender: () => WebContents): Omit<Api, ApiEvent> {
       if (target.kind === 'magnet') return target.uri
       throw new Error('This tracker only provides .torrent files')
     },
-    async addTorrentFile(data, path) {
-      const res = await torrents.add({ kind: 'torrent', data: new Uint8Array(data) }, useDir(path))
+    async addTorrentFile(data, path, selected) {
+      const res = await torrents.add({ kind: 'torrent', data: new Uint8Array(data) }, useDir(path), undefined, undefined, selected)
       refreshTray()
       return res
     },
@@ -383,8 +391,8 @@ function createApi(sender: () => WebContents): Omit<Api, ApiEvent> {
     async openLogFolder() {
       await shell.openPath(app.getPath('userData'))
     },
-    async addMagnet(uri, path) {
-      const res = await torrents.addMagnet(uri.trim(), useDir(path))
+    async addMagnet(uri, path, selected) {
+      const res = await torrents.add({ kind: 'magnet', uri: uri.trim() }, useDir(path), undefined, undefined, selected)
       refreshTray()
       return res
     },
@@ -614,6 +622,7 @@ app.whenReady().then(async () => {
     // TORSEEK_DOWNLOAD_DIR keeps test runs out of the real Downloads folder
     downloadDir: process.env.TORSEEK_DOWNLOAD_DIR ?? join(app.getPath('downloads'), 'Torseek'),
     askWhereToSave: true,
+    showFilesBeforeDownload: true,
     searchLanguages: [],
     autoManageTrackers: true,
     recentDirs: [],

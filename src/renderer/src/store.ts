@@ -1,7 +1,7 @@
 import type { AudioFilter, SubsFilter } from '../../core/filters'
 import type { MediaTracks } from '../../core/media-tracks'
 import { create } from 'zustand'
-import type { AppSettings, IndexerInfo, IndexerStatus, Release, TitleInfo, TorrentInfo, UpdateStatus } from '../../shared/api'
+import type { TorrentPreview, AppSettings, IndexerInfo, IndexerStatus, Release, TitleInfo, TorrentInfo, UpdateStatus } from '../../shared/api'
 import type { ChipId } from '../../core/filters'
 import { withLiveSeeds, type ReleaseGroup } from '../../core/release'
 import { api } from './api'
@@ -62,7 +62,7 @@ interface State {
   // grabbing
   grabs: Record<string, GrabState>
   grab: (r: Release) => Promise<void>
-  grabTo: (r: Release, path?: string) => Promise<void>
+  grabTo: (r: Release, path?: string, selected?: number[]) => Promise<void>
   copyMagnet: (r: Release) => Promise<void>
 
   // data
@@ -75,8 +75,9 @@ interface State {
   patchIndexer: (info: IndexerInfo) => void
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>
   /** Open "where to save?" (when asking is on) and run the download with the chosen folder */
-  saveRequest?: { title: string; run: (path?: string) => Promise<void> }
-  withSaveLocation: (title: string, run: (path?: string) => Promise<void>) => Promise<void>
+  saveRequest?: SaveRequest
+  /** Before a download: show its files and/or ask for a folder (per settings), then run it */
+  withSaveLocation: (title: string, run: SaveRequest['run'], preview?: SaveRequest['preview']) => Promise<void>
 
   lang: Lang
   update?: UpdateStatus
@@ -153,13 +154,17 @@ export const useStore = create<State>((set, get) => ({
 
   grabs: {},
   async grab(r) {
-    await get().withSaveLocation(r.title, (path) => get().grabTo(r, path))
+    await get().withSaveLocation(
+      r.title,
+      (path, selected) => get().grabTo(r, path, selected),
+      () => api.preview({ release: r }),
+    )
   },
-  async grabTo(r, path) {
+  async grabTo(r, path, selected) {
     const key = grabKey(r)
     set((s) => ({ grabs: { ...s.grabs, [key]: 'loading' } }))
     try {
-      await api.download(r, path)
+      await api.download(r, path, selected)
       set((s) => ({ grabs: { ...s.grabs, [key]: 'done' } }))
       get().toast({ kind: 'success', text: t('dl.added', { title: truncate(r.title, 60) }), action: { label: t('common.show'), run: () => get().setPage('downloads') } })
     } catch (e) {
@@ -189,8 +194,10 @@ export const useStore = create<State>((set, get) => ({
   async saveSettings(patch) {
     applySettings(await api.updateSettings(patch))
   },
-  async withSaveLocation(title, run) {
-    if (get().settings?.askWhereToSave) set({ saveRequest: { title, run } })
+  async withSaveLocation(title, run, preview) {
+    const s = get().settings
+    const showFiles = s?.showFilesBeforeDownload !== false && !!preview
+    if (s?.askWhereToSave || showFiles) set({ saveRequest: { title, run, preview: showFiles ? preview : undefined } })
     else await run()
   },
 
@@ -211,6 +218,13 @@ export const grabStateOf = (grabs: Record<string, GrabState>, r: Release) => gra
 
 // Electron wraps errors thrown in the main process: "Error invoking remote method 'x': Error: msg"
 export const errorText = (e: unknown) => translateError(String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, ''))
+
+export interface SaveRequest {
+  title: string
+  /** path: chosen folder (undefined = default); selected: file indexes (undefined = all) */
+  run: (path?: string, selected?: number[]) => Promise<void>
+  preview?: () => Promise<TorrentPreview>
+}
 
 const withPriorities = (indexers: IndexerInfo[]) => ({ indexers, priorityIds: new Set(indexers.filter((i) => i.priority === 'high').map((i) => i.id)) })
 
@@ -243,10 +257,14 @@ api.onSearchEvent((e) => {
 
 api.onTorrents((torrents) => useStore.setState({ torrents }))
 api.onAskSave(({ magnet, torrent, name }) =>
-  void useStore.getState().withSaveLocation(name, async (path) => {
-    if (torrent) await api.addTorrentFile(torrent, path)
-    else if (magnet) await api.addMagnet(magnet, path)
-  }),
+  void useStore.getState().withSaveLocation(
+    name,
+    async (path, selected) => {
+      if (torrent) await api.addTorrentFile(torrent, path, selected)
+      else if (magnet) await api.addMagnet(magnet, path, selected)
+    },
+    () => api.preview(torrent ? { torrent } : { magnet }),
+  ),
 )
 api.onIndexersChanged(() => void useStore.getState().loadIndexers())
 api.onUpdateStatus((update) => useStore.setState({ update }))

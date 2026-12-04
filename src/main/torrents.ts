@@ -1,10 +1,10 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import parseTorrent from 'parse-torrent'
 import type { DownloadTarget } from '../core/indexer'
 import { magnetToInfoHash } from '../core/release'
 import { externalSubtitles, mainVideo, readMediaTracks, type MediaTracks } from '../core/media-tracks'
-import type { Connectivity, TorrentFileInfo, TorrentInfo } from '../shared/api'
+import type { Connectivity, TorrentFileInfo, TorrentInfo, TorrentPreview } from '../shared/api'
 import { Engine, type EngineTorrent } from './engine'
 import type { JsonStore } from './store'
 
@@ -132,6 +132,10 @@ export class TorrentManager {
     // Leftovers of the old engine and of interrupted track probes
     await rm(join(this.metaDir, 'probe'), { recursive: true, force: true }).catch(() => {})
     await rm(join(this.metaDir, 'dht-nodes.json'), { force: true }).catch(() => {})
+    const kept = new Set(this.records().map((r) => `${r.infoHash}.torrent`))
+    for (const f of await readdir(this.metaDir).catch(() => [] as string[])) {
+      if (f.endsWith('.torrent') && !kept.has(f)) await rm(join(this.metaDir, f), { force: true }).catch(() => {})
+    }
     for (const rec of this.records()) await this.loadMeta(rec.infoHash)
     this.poller = setInterval(() => void this.poll(), 1000)
     await this.connect()
@@ -406,7 +410,41 @@ export class TorrentManager {
   // --- Public API ---
 
   /** title names the torrent until its metadata arrives (magnets often have an empty dn) */
-  async add(target: DownloadTarget, path: string, source?: TorrentRecord['source'], title?: string): Promise<{ infoHash: string }> {
+  /**
+   * The files of a torrent before it's added. A magnet resolves through the engine (needs
+   * a peer); the .torrent is kept, so adding it afterwards doesn't wait again.
+   */
+  private previews = new Map<string, Promise<TorrentPreview>>()
+  preview(target: DownloadTarget): Promise<TorrentPreview> {
+    const run = async (): Promise<TorrentPreview> => {
+      const infoHash = await this.infoHashOf(target)
+      if (!this.metas.has(infoHash) && !(await this.loadMeta(infoHash))) {
+        const data =
+          target.kind === 'torrent'
+            ? target.data
+            : await this.engine.resolveMagnet(target.uri, AbortSignal.timeout(120_000)).catch(() => {
+                throw new Error('No peers sent the torrent in time')
+              })
+        await mkdir(this.metaDir, { recursive: true })
+        await writeFile(this.metaFile(infoHash), data)
+        this.metas.set(infoHash, await metaOf(data))
+      }
+      const meta = this.metas.get(infoHash)!
+      return { infoHash, name: meta.name, files: meta.files.map((f, index) => ({ index, path: f.path, length: f.length })) }
+    }
+    const key = target.kind === 'magnet' ? target.uri : ''
+    const cached = key ? this.previews.get(key) : undefined
+    if (cached) return cached
+    const p = run()
+    if (key) {
+      this.previews.set(key, p)
+      p.catch(() => this.previews.delete(key))
+    }
+    return p
+  }
+
+  /** selected: indexes of the files to download (all when omitted) */
+  async add(target: DownloadTarget, path: string, source?: TorrentRecord['source'], title?: string, selected?: number[]): Promise<{ infoHash: string }> {
     let infoHash: string
     let name: string
     let magnet: string | undefined
@@ -429,7 +467,10 @@ export class TorrentManager {
       if (existing.paused) await this.resume(infoHash)
       return { infoHash }
     }
-    const rec: TorrentRecord = { infoHash, name, magnet, path, addedAt: Date.now(), paused: false, done: false, source }
+    const meta = this.metas.get(infoHash)
+    const deselected = selected && meta ? meta.files.map((_, i) => i).filter((i) => !selected.includes(i)) : undefined
+    if (deselected && deselected.length === meta?.files.length) throw new Error('Select at least one file')
+    const rec: TorrentRecord = { infoHash, name, magnet, path, addedAt: Date.now(), paused: false, done: false, source, ...(deselected?.length ? { deselected } : {}) }
     this.store.update((d) => d.torrents.unshift(rec))
     void this.startInEngine(rec).then(() => this.opts.onUpdate?.())
     return { infoHash }

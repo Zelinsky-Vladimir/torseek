@@ -65,6 +65,9 @@ export function SettingsPage() {
                 </Button>
               </div>
             </Row>
+            <Row label={t('set.showFiles')} hint={t('set.showFilesHint')}>
+              <Toggle checked={settings.showFilesBeforeDownload} onChange={(v) => save({ showFilesBeforeDownload: v })} />
+            </Row>
             <Row label={t('set.askSave')} hint={t('set.askSaveHint')}>
               <Toggle checked={settings.askWhereToSave} onChange={(v) => save({ askWhereToSave: v })} />
             </Row>

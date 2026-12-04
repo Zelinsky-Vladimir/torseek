@@ -40,13 +40,17 @@ export function DownloadsPage() {
   const addFiles = async (files: FileList | File[]) => {
     for (const file of [...files].filter((f) => /\.torrent$/i.test(f.name))) {
       const data = new Uint8Array(await file.arrayBuffer())
-      await useStore.getState().withSaveLocation(file.name.replace(/\.torrent$/i, ''), async (path) => {
-        try {
-          await api.addTorrentFile(data, path)
-        } catch (e) {
-          toast({ kind: 'error', text: errorText(e) })
-        }
-      })
+      await useStore.getState().withSaveLocation(
+        file.name.replace(/\.torrent$/i, ''),
+        async (path, selected) => {
+          try {
+            await api.addTorrentFile(data, path, selected)
+          } catch (e) {
+            toast({ kind: 'error', text: errorText(e) })
+          }
+        },
+        () => api.preview({ torrent: data }),
+      )
     }
   }
 
@@ -54,13 +58,17 @@ export function DownloadsPage() {
     if (!magnet.trim().startsWith('magnet:')) return toast({ kind: 'error', text: t('dl.badMagnet') })
     const uri = magnet
     setMagnet('')
-    await useStore.getState().withSaveLocation(new URLSearchParams(uri.split('?')[1] ?? '').get('dn') || uri.slice(0, 60), async (path) => {
-      try {
-        await api.addMagnet(uri, path)
-      } catch (e) {
-        toast({ kind: 'error', text: errorText(e) })
-      }
-    })
+    await useStore.getState().withSaveLocation(
+      new URLSearchParams(uri.split('?')[1] ?? '').get('dn') || uri.slice(0, 60),
+      async (path, selected) => {
+        try {
+          await api.addMagnet(uri, path, selected)
+        } catch (e) {
+          toast({ kind: 'error', text: errorText(e) })
+        }
+      },
+      () => api.preview({ magnet: uri }),
+    )
   }
 
   return (

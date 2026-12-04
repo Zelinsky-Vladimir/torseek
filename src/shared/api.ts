@@ -100,6 +100,8 @@ export interface AppSettings {
   searchLanguages: string[]
   /** Daily background check switches working trackers on and dead ones off */
   autoManageTrackers: boolean
+  /** Show the torrent's files (to pick some) before a download starts */
+  showFilesBeforeDownload: boolean
   /** Ask for a folder on every download (the default folder is preselected) */
   askWhereToSave: boolean
   /** Folders picked lately, newest first */
@@ -141,6 +143,13 @@ export interface TrackerCheckStatus {
   checkedAt?: number
   done: number
   total: number
+}
+
+/** What a torrent contains, read before it's added (from the .torrent, or a magnet's metadata) */
+export interface TorrentPreview {
+  infoHash: string
+  name: string
+  files: { index: number; path: string; length: number }[]
 }
 
 export interface Connectivity {
@@ -210,11 +219,14 @@ export interface Api {
   trackerCheckStatus(): Promise<TrackerCheckStatus>
 
   /** path: folder for this download; the default folder when omitted */
-  download(release: Release, path?: string): Promise<{ infoHash: string }>
+  /** selected: file indexes to download; all when omitted */
+  download(release: Release, path?: string, selected?: number[]): Promise<{ infoHash: string }>
+  /** Files of a release / magnet / .torrent before downloading (a magnet waits for a peer) */
+  preview(source: { release?: Release; magnet?: string; torrent?: Uint8Array }): Promise<TorrentPreview>
   getMagnet(release: Release): Promise<string>
   /** Real audio / subtitle tracks of a release, read from the video header without downloading it */
   probeTracks(release: Release): Promise<MediaTracks>
-  addMagnet(uri: string, path?: string): Promise<{ infoHash: string }>
+  addMagnet(uri: string, path?: string, selected?: number[]): Promise<{ infoHash: string }>
   listTorrents(): Promise<TorrentInfo[]>
   torrentFiles(infoHash: string): Promise<TorrentFileInfo[]>
   onTorrents(cb: (torrents: TorrentInfo[]) => void): () => void
@@ -233,7 +245,7 @@ export interface Api {
   /** A magnet opened from outside (browser) while "ask where to save" is on */
   onAskSave(cb: (req: { magnet?: string; torrent?: Uint8Array; name: string }) => void): () => void
   /** A .torrent file's bytes (drag & drop, file picker); path: folder, default when omitted */
-  addTorrentFile(data: Uint8Array, path?: string): Promise<{ infoHash: string }>
+  addTorrentFile(data: Uint8Array, path?: string, selected?: number[]): Promise<{ infoHash: string }>
   /** Can peers reach us? */
   connectivity(): Promise<Connectivity>
   /** Why the torrent engine isn't running, if it isn't */

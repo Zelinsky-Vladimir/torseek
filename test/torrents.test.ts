@@ -187,6 +187,29 @@ describe.skipIf(!existsSync(binary))('torrent manager (rqbit)', () => {
     const { store } = await manager({ dirs })
     expect(store.get().listenPort).not.toBe(taken)
   }, 60_000)
+
+  it('lists the files before adding and downloads only the ticked ones', async () => {
+    // Big enough that the sample spans pieces of its own (a tiny torrent is one piece)
+    const keep = randomBytes(3_000_000)
+    const s = await seeder({ 'movie.mkv': keep, 'Sample/sample.mkv': randomBytes(2_000_000) })
+    const { mgr, store, engine } = await manager({ seed: true })
+    const preview = await mgr.preview({ kind: 'torrent', data: s.torrent })
+    expect(preview.name).toBe('Movie')
+    expect(preview.files.map((f) => f.path).sort()).toEqual(['Sample/sample.mkv', 'movie.mkv'])
+    const movie = preview.files.find((f) => f.path === 'movie.mkv')!.index
+    const dest = tmp('dl-')
+    await mgr.add({ kind: 'torrent', data: s.torrent }, dest, undefined, undefined, [movie])
+    expect(store.get().torrents[0].deselected).toEqual(preview.files.filter((f) => f.index !== movie).map((f) => f.index))
+    expect(await until(() => mgr.snapshot()[0]?.state !== 'metadata')).toBe(true)
+    await engine.addPeers(s.hash, [s.peer])
+    expect(await until(() => store.get().torrents[0]?.done === true)).toBe(true)
+    expect(readFileSync(join(dest, 'Movie', 'movie.mkv')).equals(keep)).toBe(true)
+    // Only the piece it shares with the movie gets written (as in every client), not the file
+    const sample = join(dest, 'Movie', 'Sample', 'sample.mkv')
+    const written = existsSync(sample) ? readFileSync(sample).filter((b) => b !== 0).length : 0
+    expect(written).toBeLessThan(2_000_000 * 0.8)
+    expect(mgr.snapshot()[0]).toMatchObject({ partial: true, length: 3_000_000 })
+  }, 60_000)
 })
 
 describe('samePath', () => {
