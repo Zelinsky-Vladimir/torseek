@@ -6,6 +6,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import parseTorrent from 'parse-torrent'
 import { JsonStore } from '../src/main/store'
 import { samePath, TorrentManager, type TorrentStoreShape } from '../src/main/torrents'
 import type { Engine } from '../src/main/engine'
@@ -191,7 +192,7 @@ describe.skipIf(!existsSync(binary))('torrent manager (rqbit)', () => {
   it('lists the files before adding and downloads only the ticked ones', async () => {
     // Big enough that the sample spans pieces of its own (a tiny torrent is one piece)
     const keep = randomBytes(3_000_000)
-    const s = await seeder({ 'movie.mkv': keep, 'Sample/sample.mkv': randomBytes(2_000_000) })
+    const s = await seeder({ 'movie.mkv': keep, 'Sample/sample.mkv': randomBytes(12_000_000) })
     const { mgr, store, engine } = await manager({ seed: true })
     const preview = await mgr.preview({ kind: 'torrent', data: s.torrent })
     expect(preview.name).toBe('Movie')
@@ -207,7 +208,9 @@ describe.skipIf(!existsSync(binary))('torrent manager (rqbit)', () => {
     // Only the piece it shares with the movie gets written (as in every client), not the file
     const sample = join(dest, 'Movie', 'Sample', 'sample.mkv')
     const written = existsSync(sample) ? readFileSync(sample).filter((b) => b !== 0).length : 0
-    expect(written).toBeLessThan(2_000_000 * 0.8)
+    // File order (and so which pieces are shared) depends on the platform's directory listing
+    const { pieceLength } = (await parseTorrent(Buffer.from(s.torrent))) as unknown as { pieceLength: number }
+    expect(written).toBeLessThanOrEqual(pieceLength)
     expect(mgr.snapshot()[0]).toMatchObject({ partial: true, length: 3_000_000 })
   }, 60_000)
 })
