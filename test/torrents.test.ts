@@ -73,6 +73,18 @@ async function manager(
   return { mgr, store, engine, dirs, completed: () => completed }
 }
 
+/** Introduce the seeder once the engine has the torrent live (it may still be checking files) */
+async function connect(engine: Engine, s: { hash: string; peer: string }) {
+  for (let i = 0; ; i++) {
+    try {
+      return await engine.addPeers(s.hash, [s.peer])
+    } catch (e) {
+      if (i >= 100) throw e
+      await new Promise((r) => setTimeout(r, 200))
+    }
+  }
+}
+
 const until = async (cond: () => boolean, ms = 20_000) => {
   for (let t = 0; t < ms && !cond(); t += 200) await new Promise((r) => setTimeout(r, 200))
   return cond()
@@ -87,7 +99,7 @@ describe.skipIf(!existsSync(binary))('torrent manager (rqbit)', () => {
     const dest = tmp('dl-')
     await mgr.add({ kind: 'torrent', data: s.torrent }, dest, { indexerName: 'Test' })
     expect(await until(() => mgr.snapshot()[0]?.state !== 'metadata')).toBe(true)
-    await engine.addPeers(s.hash, [s.peer])
+    await connect(engine, s)
 
     expect(await until(() => store.get().torrents[0]?.paused === true)).toBe(true)
     expect(completed()).toBe(1)
@@ -109,7 +121,7 @@ describe.skipIf(!existsSync(binary))('torrent manager (rqbit)', () => {
     const smallIndex = mgr.files(s.hash).findIndex((f) => f.path.endsWith('small.bin'))
     await mgr.setFileSelection(s.hash, [smallIndex])
     expect(await until(() => mgr.snapshot()[0]?.state !== 'metadata')).toBe(true)
-    await engine.addPeers(s.hash, [s.peer])
+    await connect(engine, s)
 
     expect(await until(() => store.get().torrents[0]?.done === true)).toBe(true)
     expect(readFileSync(join(dest, 'Movie', 'small.bin')).equals(small)).toBe(true)
@@ -168,7 +180,7 @@ describe.skipIf(!existsSync(binary))('torrent manager (rqbit)', () => {
     const { mgr, store, engine } = await manager({ seed: true, seedHours: 2 / 3600 })
     await mgr.add({ kind: 'torrent', data: s.torrent }, tmp('dl-'))
     expect(await until(() => mgr.snapshot()[0]?.state !== 'metadata')).toBe(true)
-    await engine.addPeers(s.hash, [s.peer])
+    await connect(engine, s)
     expect(await until(() => store.get().torrents[0]?.done === true)).toBe(true)
     expect(await until(() => store.get().torrents[0]?.paused === true)).toBe(true)
     expect(store.get().torrents[0].seedLimitReached).toBe(true)
@@ -202,7 +214,7 @@ describe.skipIf(!existsSync(binary))('torrent manager (rqbit)', () => {
     await mgr.add({ kind: 'torrent', data: s.torrent }, dest, undefined, undefined, [movie])
     expect(store.get().torrents[0].deselected).toEqual(preview.files.filter((f) => f.index !== movie).map((f) => f.index))
     expect(await until(() => mgr.snapshot()[0]?.state !== 'metadata')).toBe(true)
-    await engine.addPeers(s.hash, [s.peer])
+    await connect(engine, s)
     expect(await until(() => store.get().torrents[0]?.done === true)).toBe(true)
     expect(readFileSync(join(dest, 'Movie', 'movie.mkv')).equals(keep)).toBe(true)
     // Only the piece it shares with the movie gets written (as in every client), not the file
