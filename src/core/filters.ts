@@ -27,6 +27,9 @@ export interface ResultFilters {
   /** '2160p' | '1080p' | '720p' | '480p' */
   resolutions?: string[]
   minSeeds?: number
+  /** Size range in bytes (0 / undefined = no bound); releases of unknown size are left out */
+  minSize?: number
+  maxSize?: number
   /** Releases voiced in this language */
   audio?: AudioFilter
   /** Releases with subtitles (in this language) */
@@ -48,6 +51,9 @@ export function matchesFilters(
   if (f.chips?.length && !f.chips.some((id) => r.categories.some(CHIP_MATCHERS[id]))) return false
   if (f.resolutions?.length && !f.resolutions.includes(resolution ?? '')) return false
   if (f.minSeeds && (r.seeders ?? 0) < f.minSeeds) return false
+  if ((f.minSize || f.maxSize) && !r.size) return false
+  if (f.minSize && (r.size ?? 0) < f.minSize) return false
+  if (f.maxSize && (r.size ?? 0) > f.maxSize) return false
   const real = tracks?.tracks.length ? tracks.tracks : undefined
   if (f.audio && !(real?.some((t) => t.kind === 'audio') ? real.some((t) => t.kind === 'audio' && t.lang === f.audio) : hasAudio(audio, f.audio))) return false
   if (f.subs && !(real ? real.some((t) => t.kind === 'subtitle' && (f.subs === 'any' || t.lang === f.subs)) : hasSubtitles(audio, f.subs))) return false

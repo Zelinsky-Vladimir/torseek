@@ -34,6 +34,9 @@ interface State {
   chips: ChipId[]
   resolutions: string[]
   minSeeds: number
+  /** Size range in bytes, 0 = no bound */
+  minSize: number
+  maxSize: number
   audio?: AudioFilter
   subs?: SubsFilter
   /** Tracks read from the files of checked releases, by group key */
@@ -42,7 +45,7 @@ interface State {
   /** The query the current results are for */
   searchedQuery: string
   sort: SortKey
-  setFilters: (patch: Partial<Pick<State, 'chips' | 'resolutions' | 'minSeeds' | 'sort' | 'audio' | 'subs'>>) => void
+  setFilters: (patch: Partial<Pick<State, 'chips' | 'resolutions' | 'minSeeds' | 'minSize' | 'maxSize' | 'sort' | 'audio' | 'subs'>>) => void
   /** Movie/series card for the current query */
   title: TitleInfo | null
   searchId?: string
@@ -112,6 +115,8 @@ export const useStore = create<State>((set, get) => ({
   chips: [],
   resolutions: [],
   minSeeds: 0,
+  minSize: 0,
+  maxSize: 0,
   audio: undefined,
   subs: undefined,
   probes: {},

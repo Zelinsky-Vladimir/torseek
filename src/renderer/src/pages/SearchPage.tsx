@@ -24,6 +24,10 @@ const resLabel = (r: string) => (r === '2160p' ? '4K' : r === '480p' ? 'SD' : r)
 const PAGE = 150
 
 const AUDIO: AudioFilter[] = ['en', 'ru', 'uk']
+// Size bounds: from a single episode to a 4K remux
+const GB = 1024 ** 3
+const SIZES = [0.25, 0.5, 1, 2, 4, 8, 15, 25, 40, 60, 100].map((g) => Math.round(g * GB))
+const sizeLabel = (b: number) => (b < GB ? `${Math.round(b / 1024 ** 2)} ${t('unit.MB')}` : `${+(b / GB).toFixed(1)} ${t('unit.GB')}`)
 const SUBS: SubsFilter[] = ['any', 'en', 'ru', 'uk']
 
 const SORTERS: Record<SortKey, (a: ReleaseGroup, b: ReleaseGroup) => number> = {
@@ -40,7 +44,7 @@ const isVideo = (cats: number[]) => cats.some((c) => Math.floor(c / 1000) === 2 
 
 export function SearchPage() {
   const { query, setQuery, runSearch, cancelSearch, running, releases, statuses, chips, setChips, settings, indexers } = useStore()
-  const { resolutions, minSeeds, sort, setFilters, title, audio, subs, probes, searchedQuery, alsoSearched } = useStore()
+  const { resolutions, minSeeds, minSize, maxSize, sort, setFilters, title, audio, subs, probes, searchedQuery, alsoSearched } = useStore()
   const [showLoose, setShowLoose] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const [limit, setLimit] = useState(PAGE)
@@ -58,7 +62,7 @@ export function SearchPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  useEffect(() => setLimit(PAGE), [releases.length === 0, chips, resolutions, minSeeds, sort, audio, subs])
+  useEffect(() => setLimit(PAGE), [releases.length === 0, chips, resolutions, minSeeds, minSize, maxSize, sort, audio, subs])
   useEffect(() => setShowLoose(false), [searchedQuery])
 
   // Tracker priority: high 0, normal 1, low 2
@@ -83,7 +87,7 @@ export function SearchPage() {
   }, [groups, searchedQuery, alsoSearched, title])
 
   const { filtered, hiddenLoose } = useMemo(() => {
-    const matching = groups.filter((g) => matchesFilters(g.primary, { chips, resolutions, minSeeds, audio, subs, showAdult }, g.quality.resolution, g.audio, probes[g.key]?.tracks))
+    const matching = groups.filter((g) => matchesFilters(g.primary, { chips, resolutions, minSeeds, minSize, maxSize, audio, subs, showAdult }, g.quality.resolution, g.audio, probes[g.key]?.tracks))
     const score = (g: ReleaseGroup) => scores.get(g.key) ?? 0
     const relevant = matching.filter((g) => score(g) > 0)
     // Nothing matches by words (the site found it by something else): don't hide everything
@@ -92,7 +96,7 @@ export function SearchPage() {
     // Under "relevance", results from priority trackers come first within each tier
     const pri = (g: ReleaseGroup) => (sort === 'relevance' ? rankOf(g.primary.indexerId) : 0)
     return { filtered: shown.sort((a, b) => tier(b) - tier(a) || pri(a) - pri(b) || SORTERS[sort](a, b)), hiddenLoose: matching.length - shown.length }
-  }, [groups, scores, chips, resolutions, minSeeds, audio, subs, probes, sort, showAdult, showLoose, rankOf])
+  }, [groups, scores, chips, resolutions, minSeeds, minSize, maxSize, audio, subs, probes, sort, showAdult, showLoose, rankOf])
 
   const enabledCount = indexers.filter((i) => i.enabled).length
   // A movie/series card only makes sense when the results are mostly video
@@ -185,6 +189,42 @@ export function SearchPage() {
               ))}
             </select>
           </label>
+          <div className="h-4 w-px bg-line" />
+          <span className="flex items-center gap-1.5" title={t('search.sizeHint')}>
+            {t('search.size')}
+            <select
+              value={minSize}
+              onChange={(e) => {
+                const v = Number(e.target.value)
+                setFilters({ minSize: v, ...(maxSize && v >= maxSize ? { maxSize: 0 } : {}) })
+              }}
+              className="rounded-md border border-line bg-panel px-1.5 py-0.5 text-fg outline-none"
+              aria-label={t('search.sizeFrom')}
+            >
+              <option value={0}>{t('search.sizeFrom')}</option>
+              {SIZES.map((b) => (
+                <option key={b} value={b}>
+                  {t('search.sizeFromN', { size: sizeLabel(b) })}
+                </option>
+              ))}
+            </select>
+            <select
+              value={maxSize}
+              onChange={(e) => {
+                const v = Number(e.target.value)
+                setFilters({ maxSize: v, ...(v && minSize >= v ? { minSize: 0 } : {}) })
+              }}
+              className="rounded-md border border-line bg-panel px-1.5 py-0.5 text-fg outline-none"
+              aria-label={t('search.sizeTo')}
+            >
+              <option value={0}>{t('search.sizeTo')}</option>
+              {SIZES.map((b) => (
+                <option key={b} value={b}>
+                  {t('search.sizeToN', { size: sizeLabel(b) })}
+                </option>
+              ))}
+            </select>
+          </span>
           <div className="h-4 w-px bg-line" />
           <label className="flex items-center gap-2" title={t('search.audioHint')}>
             {t('search.audio')}

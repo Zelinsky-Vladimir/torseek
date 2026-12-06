@@ -64,3 +64,16 @@ describe('subtitles from titles', () => {
     expect(audioOf('Movie (2020) BDRip 1080p | Sub: Rus, Eng').langs).toEqual([])
   })
 })
+
+describe('size filter', () => {
+  it('keeps releases inside the range and drops unknown sizes while a bound is set', async () => {
+    const { matchesFilters } = await import('../src/core/filters')
+    const GB = 1024 ** 3
+    const r = (size?: number) => ({ indexerId: 'x', indexerName: 'X', title: 't', guid: String(size), size, categories: [2000] })
+    expect(matchesFilters(r(5 * GB), { minSize: 4 * GB, maxSize: 8 * GB })).toBe(true)
+    expect(matchesFilters(r(3 * GB), { minSize: 4 * GB })).toBe(false)
+    expect(matchesFilters(r(30 * GB), { maxSize: 25 * GB })).toBe(false)
+    expect(matchesFilters(r(undefined), { maxSize: 25 * GB })).toBe(false)
+    expect(matchesFilters(r(undefined), {})).toBe(true)
+  })
+})
